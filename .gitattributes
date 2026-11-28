@@ -1,0 +1,13 @@
+# zentyr.js is signed over LF-normalized content; keep it LF everywhere so the
+# signature verifies on Windows checkouts too.
+zentyr.js text eol=lf
+src/**       text eol=lf
+loader/**    text eol=lf
+scripts/**   text eol=lf
+tests/**     text eol=lf
+*.cs         text eol=crlf
+build.bat    text eol=crlf
+*.ps1        text eol=crlf
+*.png binary
+*.ico binary
+keys/*.key text eol=lf

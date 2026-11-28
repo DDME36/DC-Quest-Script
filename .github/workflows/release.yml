@@ -1,0 +1,44 @@
+# Builds the Windows EXE and publishes it as a release asset, so users download a
+# binary that was built in the open from a known commit (with a SHA-256 to check)
+# instead of trusting a binary committed to the repo.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - run: npm ci
+      - name: Verify zentyr.js matches src/
+        run: npm run check
+
+      - name: Compile injector
+        shell: cmd
+        run: call build.bat
+
+      - name: SHA-256 checksum
+        shell: pwsh
+        run: |
+          $exe = 'ZENTYR Discord Script.exe'
+          (Get-FileHash $exe -Algorithm SHA256).Hash | Out-File "$exe.sha256.txt" -Encoding ascii
+          Get-Content "$exe.sha256.txt"
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ZENTYR Discord Script.exe
+            ZENTYR Discord Script.exe.sha256.txt

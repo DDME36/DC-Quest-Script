@@ -1,0 +1,21 @@
+{
+  "name": "zentyr-quest-script",
+  "private": true,
+  "description": "ZENTYR Discord quest engine (src/) and its signed bundle (zentyr.js).",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build.js",
+    "check": "node scripts/build.js --check",
+    "keygen": "node scripts/keygen.js",
+    "sign": "node scripts/sign.js",
+    "verify": "node scripts/verify.js",
+    "release": "node scripts/build.js && node scripts/sign.js && node scripts/verify.js",
+    "test": "node --test \"tests/**/*.test.js\""
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

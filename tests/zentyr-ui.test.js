@@ -1,75 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const vm = require('node:vm');
 const path = require('node:path');
 
-const toPlain = (val) => JSON.parse(JSON.stringify(val));
+const { createZentyrContext, toPlain } = require('./helpers/context.js');
 
-function createZentyrContext() {
-  const code = fs.readFileSync(path.join(__dirname, '..', 'zentyr.js'), 'utf-8');
-  const store = new Map();
-  const localStorageStub = {
-    getItem(k) { return store.has(k) ? store.get(k) : null; },
-    setItem(k, v) { store.set(k, String(v)); },
-    removeItem(k) { store.delete(k); },
-    clear() { store.clear(); },
-  };
-
-  const sandbox = {
-    window: {
-      __ZENTYR_TEST__: true,
-      localStorage: localStorageStub,
-    },
-    localStorage: localStorageStub,
-    document: {
-      head: { appendChild() {} },
-      body: { appendChild() {}, classList: { contains() { return false; } } },
-      documentElement: { classList: { contains() { return false; } } },
-      getElementById() { return null; },
-      createElement() {
-        return {
-          style: {},
-          appendChild() {},
-          setAttribute() {},
-          classList: { add() {}, remove() {}, toggle() {} },
-        };
-      },
-      addEventListener() {},
-      removeEventListener() {},
-    },
-    navigator: {
-      clipboard: { writeText: async () => {} },
-    },
-    console: {
-      log() {},
-      warn() {},
-      error() {},
-    },
-    setTimeout,
-    clearTimeout,
-    setInterval,
-    clearInterval,
-    Date,
-    Math,
-    String,
-    Number,
-    Array,
-    Object,
-    Promise,
-    Buffer,
-    Set,
-    Map,
-    MutationObserver: class {
-      observe() {}
-      disconnect() {}
-    },
-  };
-
-  vm.createContext(sandbox);
-  vm.runInContext(code, sandbox);
-  return sandbox.window.__zentyrTest;
-}
+// Source-contract tests read the hand-written sources, not the generated bundle.
+const srcFile = (...parts) => fs.readFileSync(path.join(__dirname, '..', 'src', ...parts), 'utf-8');
+const allSources = () => ['index.js', 'engine.js', 'quester.js', 'config.js', 'ui/panel.js', 'ui/styles.js']
+  .map((file) => srcFile(...file.split('/'))).join('\n');
 
 test('summary separates active, queued, and completed tasks', () => {
   const { deriveSummary } = createZentyrContext();
@@ -113,9 +52,9 @@ test('mode performance values remain unchanged', () => {
 });
 
 test('source contracts enforce brand, accessibility, and mode copy', () => {
-  const source = fs.readFileSync(path.join(__dirname, '..', 'zentyr.js'), 'utf-8');
+  const source = allSources();
   assert.doesNotMatch(source, /fonts\.googleapis\.com/);
-  assert.match(source, /const BRAND_LOGO = "data:image\/png;base64,/);
+  assert.match(source, /const BRAND_LOGO = __ZENTYR_BRAND_LOGO__;/);
   assert.match(source, /prefers-reduced-motion/);
   assert.match(source, /aria-label="Stop ZENTYR"/);
   assert.match(source, /aria-expanded=/);
@@ -147,7 +86,7 @@ test('task presentation handles all states, clamping, and zero targets', () => {
 });
 
 test('card templates avoid inline onclick and inline style attributes', () => {
-  const source = fs.readFileSync(path.join(__dirname, '..', 'zentyr.js'), 'utf-8');
+  const source = srcFile('ui', 'panel.js');
   // Check the render method slice
   const renderMatch = source.match(/render\(\)\s*\{([\s\S]*?)\n\s*\},?\s*(?:async\s+)?copyText/);
   assert.ok(renderMatch, 'render() method should be present');
@@ -157,7 +96,7 @@ test('card templates avoid inline onclick and inline style attributes', () => {
 });
 
 test('phase wiring contracts exist in engine lifecycle', () => {
-  const source = fs.readFileSync(path.join(__dirname, '..', 'zentyr.js'), 'utf-8');
+  const source = allSources();
   assert.match(source, /UI\.setPhase\(\s*['"]connecting['"]\s*,\s*['"]Preparing the ZENTYR engine\.['"]\s*\)/);
   assert.match(source, /UI\.setPhase\(\s*['"]loading['"]\s*,\s*['"]Loading Discord modules\.['"]\s*\)/);
   assert.match(source, /UI\.setPhase\(\s*['"]scanning['"]\s*,\s*['"]Looking for available quests\.['"]\s*\)/);
@@ -167,17 +106,24 @@ test('phase wiring contracts exist in engine lifecycle', () => {
   assert.match(source, /UI\.setPhase\(\s*['"]error['"]\s*,\s*['"]Discord modules are unavailable\. Reload Discord and try again\.['"]\s*\)/);
 });
 
-test('auto-enroll uses modern payload and supports informative task etas', () => {
-  const { getTaskView } = createZentyrContext();
-  const source = fs.readFileSync(path.join(__dirname, '..', 'zentyr.js'), 'utf-8');
-
-  // Custom eta handling
-  assert.equal(getTaskView({ status: 'queue', eta: 'Pending accept' }).eta, 'Pending accept');
-  assert.equal(getTaskView({ status: 'warn', eta: 'Click Accept in Discord' }).eta, 'Click Accept in Discord');
-
-  // Modern Discord Quests tab location 11 & non-blocking rate limit retries
-  assert.match(source, /location:\s*11/);
-  assert.match(source, /maxRateLimitRetries:\s*0/);
+test('failed auto-enroll backs off per quest instead of retrying every cycle', () => {
+  const source = srcFile('engine.js');
+  assert.match(source, /Backoff\.blocked\(`enroll:\$\{q\.id\}`\)/);
+  assert.match(source, /Backoff\.fail\(`enroll:\$\{q\.id\}`\)/);
 });
 
+test('reduced-motion rule is scoped to the widget and never touches Discord UI', () => {
+  const css = srcFile('ui', 'styles.js');
+  const block = css.match(/prefers-reduced-motion: reduce\)\s*\{\s*([^{]+)\{/);
+  assert.ok(block, 'reduced-motion block should exist');
+  for (const selector of block[1].split(',')) {
+    assert.match(selector.trim(), /^#zentyr-root/, `selector "${selector.trim()}" must be scoped to #zentyr-root`);
+  }
+  assert.doesNotMatch(css, /@keyframes p[A-Z]/, 'keyframe names must be prefixed to avoid clashing with Discord');
+});
 
+test('bundle reports the version from the VERSION file', () => {
+  const version = fs.readFileSync(path.join(__dirname, '..', 'VERSION'), 'utf-8').trim();
+  const { CONFIG } = createZentyrContext();
+  assert.equal(CONFIG.VERSION, `v${version}`);
+});

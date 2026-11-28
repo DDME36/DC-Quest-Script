@@ -1,16 +1,21 @@
-# Windows OS
+# Dependencies
+node_modules/
+
+# Build output that is produced locally (the signed zentyr.js IS committed — it is what
+# the loader downloads — but the compiled Windows binary is published via Releases, not git)
+*.exe
+.BIN/
+
+# Signing keys — the PRIVATE key must never be committed. The public key (keys/*.key) is tracked.
+*.pem
+.zentyr/
+
+# Windows / editor cruft
 Thumbs.db
 ehthumbs.db
 Desktop.ini
-.BIN/
-
-# Temporary and backup files
 *.tmp
 *.bak
 *.swp
 *~
-
-# Logs
 *.log
-
-ZENTYR.exe
