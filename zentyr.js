@@ -1,13 +1,13 @@
 /**
  *
- *  ZENTYR Quest Engine v3.8 (Tri-Engine Edition 2026)
+ *  ZENTYR Quest Engine v3.7 (Tri-Engine Edition 2026)
  *  Discord Quest Auto-Completer & Activity Spoofer
  *
  *  Features:
  *  - Tri-Engine: Safe (1 by 1), Balanced (2-3 tasks, optimal), Turbo (all concurrent)
  *  - Interactive Mode Switcher in Glassmorphism Floating UI
  *  - Dynamic Discord Client Theme Matcher (Light, Dark, Midnight, Darker)
- *  - Behavioral Webpack Module Discovery (Resilient to Discord minified name updates)
+ *  - Robust Heuristic Webpack Scraper (Resilient to Discord minified name updates)
  *  - Optimized Traffic Queue & Concurrency Controller
  *  - Secure Stealth Memory Runtime
  */
@@ -60,7 +60,7 @@
 
   const CONFIG = {
     NAME: "ZENTYR",
-    VERSION: "v3.8",
+    VERSION: "v3.7",
     RUNNING: true,
     MAX_TASK_TIME: 25 * 60 * 1000,
     STALL_TIMEOUT: 5 * 60 * 1000,
@@ -87,31 +87,17 @@
         textSecondary: "#94a3b8",
         logBg: "rgba(8, 8, 12, 0.6)",
         logText: "#64748b",
-        glow: "rgba(167, 139, 250, 0.15)",
-        surface: "rgba(0, 0, 0, 0.18)",
-        surfaceSubtle: "rgba(0, 0, 0, 0.08)",
-        controlBg: "rgba(255, 255, 255, 0.05)",
-        controlHover: "rgba(255, 255, 255, 0.10)",
-        controlBorder: "rgba(255, 255, 255, 0.08)",
-        trackBg: "rgba(255, 255, 255, 0.08)",
-        iconBg: "rgba(0, 0, 0, 0.25)"
+        glow: "rgba(167, 139, 250, 0.15)"
       },
       light: {
-        bg: "rgba(245, 245, 250, 0.78)",
-        cardBg: "rgba(255, 255, 255, 0.72)",
-        cardBorder: "rgba(15, 23, 42, 0.08)",
+        bg: "rgba(245, 245, 250, 0.75)",
+        cardBg: "rgba(255, 255, 255, 0.65)",
+        cardBorder: "rgba(0, 0, 0, 0.06)",
         textPrimary: "#0f172a",
         textSecondary: "#475569",
-        logBg: "rgba(235, 237, 244, 0.85)",
+        logBg: "rgba(240, 240, 245, 0.8)",
         logText: "#475569",
-        glow: "rgba(167, 139, 250, 0.08)",
-        surface: "rgba(15, 23, 42, 0.04)",
-        surfaceSubtle: "rgba(15, 23, 42, 0.025)",
-        controlBg: "rgba(15, 23, 42, 0.05)",
-        controlHover: "rgba(15, 23, 42, 0.10)",
-        controlBorder: "rgba(15, 23, 42, 0.10)",
-        trackBg: "rgba(15, 23, 42, 0.10)",
-        iconBg: "rgba(15, 23, 42, 0.06)"
+        glow: "rgba(167, 139, 250, 0.08)"
       }
     }
   };
@@ -120,36 +106,15 @@
     const ui = document.getElementById("zentyr-root");
     if (ui) {
       ui.style.display = "flex";
-      ui.style.animation = "pFadeIn 0.4s cubic-bezier(0.16, 1, 0.3, 1)";
+      ui.style.animation = "pIn 0.4s cubic-bezier(0.16, 1, 0.3, 1)";
     }
     return console.warn(`[${CONFIG.NAME}] Quest Engine is already active.`);
   }
   window.__zentyrLock = true;
   
   const _activeCleanups = new Set();
-  const _pendingSleeps = new Set();
   const isApp = typeof DiscordNative !== "undefined";
-  const sleep = (ms) => {
-    if (!CONFIG.RUNNING || ms <= 0) return Promise.resolve();
-    return new Promise((resolve) => {
-      const entry = {
-        id: null,
-        resolve: () => {
-          _pendingSleeps.delete(entry);
-          resolve();
-        },
-      };
-      entry.id = setTimeout(entry.resolve, ms);
-      _pendingSleeps.add(entry);
-    });
-  };
-  const cancelSleeps = () => {
-    for (const entry of [..._pendingSleeps]) {
-      clearTimeout(entry.id);
-      _pendingSleeps.delete(entry);
-      entry.resolve();
-    }
-  };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const rnd = (a, b) => Math.floor(Math.random() * (b - a + 1)) + a;
   const escapeHtml = (value) => String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -166,7 +131,7 @@
   // Quest objects come straight from Discord's store; any field may be missing.
   const questName = (q) => q?.config?.messages?.questName || q?.id || "Unknown quest";
   const isQuestLive = (q, now = Date.now()) => new Date(q?.config?.expiresAt).getTime() > now;
-  const httpStatus = (error) => Number(error?.status ?? error?.statusCode) || 0;
+  const httpStatus = (error) => Number(error?.status) || 0;
   const isRejectedStatus = (status) => status >= 400 && status < 500 && status !== 429;
 
   // Quests that end up "warn" are retried with exponential backoff instead of every cycle.
@@ -381,49 +346,7 @@
   const ModeEvents = {
     waiters: new Set(),
     wait() { return new Promise((resolve) => this.waiters.add(resolve)); },
-    waitCancellable() {
-      let resolver;
-      const promise = new Promise((resolve) => {
-        resolver = resolve;
-        this.waiters.add(resolve);
-      });
-      return {
-        promise,
-        cancel: () => {
-          if (resolver) this.waiters.delete(resolver);
-        },
-      };
-    },
-    notify() {
-      for (const resolve of [...this.waiters]) resolve();
-      this.waiters.clear();
-    },
-  };
-
-  const StandbyEvents = {
-    waiters: new Set(),
-    async wait(ms) {
-      if (!CONFIG.RUNNING || ms <= 0) return;
-      let timerId;
-      let resolver;
-      const timerPromise = new Promise((resolve) => {
-        timerId = setTimeout(resolve, ms);
-      });
-      const wakePromise = new Promise((resolve) => {
-        resolver = resolve;
-        this.waiters.add(resolve);
-      });
-      try {
-        await Promise.race([timerPromise, wakePromise]);
-      } finally {
-        clearTimeout(timerId);
-        if (resolver) this.waiters.delete(resolver);
-      }
-    },
-    wake() {
-      for (const resolve of [...this.waiters]) resolve();
-      this.waiters.clear();
-    },
+    notify() { this.waiters.forEach((resolve) => resolve()); this.waiters.clear(); },
   };
 
   function poolLimit(kind, taskCount) {
@@ -454,9 +377,7 @@
       css.id = "zentyr-style";
       css.textContent = `
         @media (prefers-reduced-motion: reduce) {
-          :is(#zentyr-root, #zentyr-root *),
-          :is(#zentyr-root, #zentyr-root *)::before,
-          :is(#zentyr-root, #zentyr-root *)::after {
+          *, *::before, *::after {
             animation-duration: 0.01ms !important;
             animation-iteration-count: 1 !important;
             transition-duration: 0.01ms !important;
@@ -473,13 +394,6 @@
           --zentyr-log-bg: ${CONFIG.THEMES.dark.logBg};
           --zentyr-log-text: ${CONFIG.THEMES.dark.logText};
           --zentyr-glow: ${CONFIG.THEMES.dark.glow};
-          --zentyr-surface: ${CONFIG.THEMES.dark.surface};
-          --zentyr-surface-subtle: ${CONFIG.THEMES.dark.surfaceSubtle};
-          --zentyr-control-bg: ${CONFIG.THEMES.dark.controlBg};
-          --zentyr-control-hover: ${CONFIG.THEMES.dark.controlHover};
-          --zentyr-control-border: ${CONFIG.THEMES.dark.controlBorder};
-          --zentyr-track-bg: ${CONFIG.THEMES.dark.trackBg};
-          --zentyr-icon-bg: ${CONFIG.THEMES.dark.iconBg};
           --zentyr-brand: #5865F2;
           --zentyr-lavender: #A78BFA;
           --zentyr-ok: #34D399;
@@ -523,14 +437,6 @@
           backdrop-filter: none;
           overflow: visible;
         }
-        #zentyr-root button:focus-visible {
-          outline: 2px solid var(--zentyr-lavender);
-          outline-offset: -3px;
-        }
-        #zentyr-body, #zentyr-log {
-          overscroll-behavior-y: contain;
-          scrollbar-gutter: stable;
-        }
         #zentyr-root.is-compact > :not(#zentyr-compact) {
           display: none !important;
         }
@@ -545,7 +451,6 @@
           border: 1px solid var(--zentyr-card-border);
           color: var(--zentyr-text-primary);
           box-shadow: 0 8px 24px rgba(0,0,0,0.35);
-          backdrop-filter: blur(20px) saturate(160%);
           cursor: grab;
           user-select: none;
           font-family: inherit;
@@ -582,7 +487,7 @@
 
         #zentyr-head {
           padding: 12px 16px;
-          background: var(--zentyr-surface);
+          background: rgba(0,0,0,0.18);
           display: flex;
           justify-content: space-between;
           align-items: center;
@@ -628,20 +533,16 @@
           font-family: inherit;
           font-size: 11px;
           font-weight: 600;
-          background: var(--zentyr-control-bg);
-          border: 1px solid var(--zentyr-control-border);
+          background: rgba(255,255,255,0.05);
+          border: 1px solid rgba(255,255,255,0.08);
           color: var(--zentyr-text-secondary);
           padding: 4px 10px;
           border-radius: 8px;
           cursor: pointer;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          gap: 4px;
           transition: all 0.2s ease;
         }
         .zentyr-controls button:hover {
-          background: var(--zentyr-control-hover);
+          background: rgba(255,255,255,0.1);
           color: var(--zentyr-text-primary);
         }
         .zentyr-controls button:focus-visible {
@@ -671,7 +572,7 @@
 
         #zentyr-status {
           padding: 10px 16px;
-          background: var(--zentyr-surface-subtle);
+          background: rgba(0,0,0,0.14);
           border-bottom: 1px solid var(--zentyr-card-border);
           display: flex;
           align-items: center;
@@ -715,7 +616,7 @@
 
         #zentyr-mode-bar {
           padding: 8px 14px;
-          background: var(--zentyr-surface);
+          background: rgba(0,0,0,0.18);
           border-bottom: 1px solid var(--zentyr-card-border);
           display: flex;
           gap: 6px;
@@ -730,16 +631,13 @@
           border-radius: 10px;
           font-family: inherit;
           color: var(--zentyr-text-secondary);
-          background: var(--zentyr-control-bg);
-          border: 1px solid var(--zentyr-control-border);
+          background: rgba(255,255,255,0.03);
+          border: 1px solid rgba(255,255,255,0.06);
           cursor: pointer;
           transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
           outline: none;
         }
         .zentyr-seg-btn span {
-          display: inline-flex;
-          align-items: center;
-          gap: 4px;
           font-size: 10px;
           font-weight: 800;
           letter-spacing: 0.8px;
@@ -753,7 +651,7 @@
           white-space: nowrap;
         }
         .zentyr-seg-btn:hover {
-          background: var(--zentyr-control-hover);
+          background: rgba(255,255,255,0.08);
           color: var(--zentyr-text-primary);
         }
         .zentyr-seg-btn:focus-visible {
@@ -778,7 +676,7 @@
 
         #zentyr-summary {
           padding: 8px 16px;
-          background: var(--zentyr-surface-subtle);
+          background: rgba(0,0,0,0.08);
           border-bottom: 1px solid var(--zentyr-card-border);
           display: grid;
           grid-template-columns: repeat(3, 1fr);
@@ -860,7 +758,7 @@
           width: 32px;
           height: 32px;
           border-radius: 9px;
-          background: var(--zentyr-icon-bg);
+          background: rgba(0,0,0,0.25);
           border: 1px solid var(--zentyr-card-border);
           display: flex;
           align-items: center;
@@ -939,7 +837,7 @@
 
         .zentyr-progress-track {
           height: 4px;
-          background: var(--zentyr-track-bg);
+          background: rgba(255,255,255,0.08);
           border-radius: 4px;
           overflow: hidden;
           margin-top: 6px;
@@ -1083,9 +981,8 @@
             <span><strong>ZENTYR</strong><small>${CONFIG.VERSION} · ${envTag}</small></span>
           </div>
           <div class="zentyr-controls">
-            <button id="zentyr-rescan" aria-label="Rescan quests" title="Rescan quests">Rescan</button>
             <button id="zentyr-activity-toggle" aria-expanded="false" aria-controls="zentyr-activity">Activity</button>
-            <button id="zentyr-min" aria-label="Minimize ZENTYR">${I.MINIMIZE}</button>
+            <button id="zentyr-min" aria-label="Minimize ZENTYR">−</button>
             <button id="zentyr-stop" aria-label="Stop ZENTYR">Stop</button>
           </div>
         </header>
@@ -1097,14 +994,14 @@
           </span>
         </section>
         <nav id="zentyr-mode-bar" aria-label="Engine mode">
-          <button data-mode="SAFE" aria-pressed="${currentModeKey === 'SAFE' ? 'true' : 'false'}" class="zentyr-seg-btn ${currentModeKey === 'SAFE' ? 'active mode-safe' : ''}">
-            <span>${I.SHIELD} SAFE</span><small>Maximum account safety</small>
+          <button data-mode="SAFE" class="zentyr-seg-btn ${currentModeKey === 'SAFE' ? 'active mode-safe' : ''}">
+            <span>SAFE</span><small>Maximum account safety</small>
           </button>
-          <button data-mode="BALANCED" aria-pressed="${currentModeKey === 'BALANCED' ? 'true' : 'false'}" class="zentyr-seg-btn ${currentModeKey === 'BALANCED' ? 'active mode-balanced' : ''}">
-            <span>${I.SLIDERS} BALANCED</span><small>Recommended</small>
+          <button data-mode="BALANCED" class="zentyr-seg-btn ${currentModeKey === 'BALANCED' ? 'active mode-balanced' : ''}">
+            <span>BALANCED</span><small>Recommended</small>
           </button>
-          <button data-mode="TURBO" aria-pressed="${currentModeKey === 'TURBO' ? 'true' : 'false'}" class="zentyr-seg-btn ${currentModeKey === 'TURBO' ? 'active mode-turbo' : ''}">
-            <span>${I.BOLT} TURBO</span><small>Maximum speed</small>
+          <button data-mode="TURBO" class="zentyr-seg-btn ${currentModeKey === 'TURBO' ? 'active mode-turbo' : ''}">
+            <span>TURBO</span><small>Maximum speed</small>
           </button>
         </nav>
         <section id="zentyr-summary">
@@ -1183,11 +1080,6 @@
         }
       };
 
-      document.getElementById("zentyr-rescan")?.addEventListener("click", () => {
-        Backoff.entries.clear();
-        StandbyEvents.wake();
-        this.log("[SCAN] Manual rescan triggered.", "info");
-      });
       document.getElementById("zentyr-min")?.addEventListener("click", () => this.toggleCollapse());
       document.getElementById("zentyr-compact")?.addEventListener("click", (e) => {
         if (dragMoved) {
@@ -1209,15 +1101,12 @@
           applyMode(targetMode);
           modeButtons.forEach((b) => {
             b.classList.remove("active", "mode-safe", "mode-balanced", "mode-turbo");
-            b.setAttribute("aria-pressed", "false");
           });
           btn.classList.add("active", MODES[targetMode].badgeClass);
-          btn.setAttribute("aria-pressed", "true");
           UI.log(`[MODE] Switched to ${MODES[targetMode].label}: ${MODES[targetMode].desc}`, targetMode === "TURBO" ? "warn" : "ok");
           const view = getPhaseView(UI.currentPhase || "scanning", `Mode: ${MODES[targetMode].label} active.`, deriveSummary(UI.tasks));
           const msg = document.getElementById("zentyr-status-message");
           if (msg) msg.textContent = view.message;
-          window.__zentyrStatus = { state: UI.currentPhase, label: view.label, message: view.message, version: CONFIG.VERSION };
         });
       });
 
@@ -1227,17 +1116,14 @@
           this.el.style.display = this.el.style.display === "none" ? "flex" : "none";
         }
       };
-      const onResize = () => this.clampPosition();
 
       document.addEventListener("mousemove", onMouseMove);
       document.addEventListener("mouseup", onMouseUp);
       document.addEventListener("keydown", onKeyDown);
-      window.addEventListener("resize", onResize);
       const removeDocumentHandlers = () => {
         document.removeEventListener("mousemove", onMouseMove);
         document.removeEventListener("mouseup", onMouseUp);
         document.removeEventListener("keydown", onKeyDown);
-        window.removeEventListener("resize", onResize);
         _activeCleanups.delete(removeDocumentHandlers);
       };
       _activeCleanups.add(removeDocumentHandlers);
@@ -1247,27 +1133,6 @@
       this.themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
       this.themeObserver.observe(document.body, { attributes: true, attributeFilter: ["class"] });
       this.syncTheme();
-
-      if (Store.get("activity_open")) this.toggleActivity(true);
-      if (Store.get("compact")) this.toggleCollapse(true);
-      this.clampPosition();
-    },
-
-    clampPosition() {
-      const root = document.getElementById("zentyr-root");
-      if (!root) return;
-      const rect = root.getBoundingClientRect();
-      const maxX = Math.max(0, window.innerWidth - rect.width);
-      const maxY = Math.max(0, window.innerHeight - rect.height);
-      const outOfBounds = rect.left < 0 || rect.top < 0 || rect.left > maxX || rect.top > maxY;
-      if (root.style.left && root.style.left !== "auto" || outOfBounds) {
-        const clampedX = Math.max(0, Math.min(maxX, rect.left));
-        const clampedY = Math.max(0, Math.min(maxY, rect.top));
-        root.style.left = `${clampedX}px`;
-        root.style.top = `${clampedY}px`;
-        root.style.right = "auto";
-        Store.set("pos", { top: `${clampedY}px`, left: `${clampedX}px`, right: "auto" });
-      }
     },
 
     syncTheme() {
@@ -1284,13 +1149,6 @@
       root.style.setProperty("--zentyr-log-bg", theme.logBg);
       root.style.setProperty("--zentyr-log-text", theme.logText);
       root.style.setProperty("--zentyr-glow", theme.glow);
-      root.style.setProperty("--zentyr-surface", theme.surface);
-      root.style.setProperty("--zentyr-surface-subtle", theme.surfaceSubtle);
-      root.style.setProperty("--zentyr-control-bg", theme.controlBg);
-      root.style.setProperty("--zentyr-control-hover", theme.controlHover);
-      root.style.setProperty("--zentyr-control-border", theme.controlBorder);
-      root.style.setProperty("--zentyr-track-bg", theme.trackBg);
-      root.style.setProperty("--zentyr-icon-bg", theme.iconBg);
     },
 
     setPhase(phase, detail = "") {
@@ -1358,7 +1216,6 @@
       root.classList.toggle("is-compact", this.collapsed);
       compactBtn.hidden = !this.collapsed;
       Store.set("compact", this.collapsed);
-      this.clampPosition();
     },
 
     requestShutdown() {
@@ -1391,16 +1248,9 @@
     shutdown() {
       if (!CONFIG.RUNNING) return;
       CONFIG.RUNNING = false;
-      if (this.stopTimer) {
-        clearTimeout(this.stopTimer);
-        this.stopTimer = null;
-      }
       window.__zentyrStatus = { state: "stopped", version: CONFIG.VERSION };
       this.log("Shutting down engine...", "warn");
       Traffic.stop(new Error("ZENTYR engine stopped by user"));
-      ModeEvents.notify();
-      StandbyEvents.wake();
-      cancelSleeps();
       _activeCleanups.forEach(fn => { try { fn(); } catch {} });
       _activeCleanups.clear();
       if (this.themeObserver) {
@@ -1450,7 +1300,7 @@
       el.className = `p-log p-l-${type}`;
       const timestamp = document.createElement("span");
       timestamp.className = "p-ts";
-      timestamp.textContent = new Date().toTimeString().slice(0, 8);
+      timestamp.textContent = new Date().toLocaleTimeString().split(" ")[0];
       const message = document.createElement("span");
       message.textContent = String(msg);
       el.append(timestamp, message);
@@ -1459,112 +1309,44 @@
       while (box.children.length > 50) box.firstChild.remove();
     },
 
-    _createCard(id) {
-      const card = document.createElement("div");
-      card.setAttribute("data-task-id", String(id));
-      card.innerHTML = `
-        <div class="zentyr-card-head">
-          <div class="zentyr-card-icon"></div>
-          <div class="zentyr-card-info">
-            <div class="zentyr-card-title-row">
-              <div class="zentyr-card-name"></div>
-              <span class="zentyr-card-badge"></span>
-            </div>
-            <div class="zentyr-card-sub-row">
-              <span class="zentyr-card-type"></span>
-              <span class="zentyr-card-pct"></span>
-            </div>
-            <div class="zentyr-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100">
-              <div class="zentyr-progress-fill"></div>
-            </div>
-          </div>
-        </div>
-        <div class="zentyr-card-extra"></div>
-      `;
-      return card;
-    },
-
-    _updateCard(card, id, t) {
-      const view = getTaskView(t);
-      let iconKey = "BOLT";
-      let icon = I.BOLT;
-
-      if (view.statusClass === "is-completed") {
-        iconKey = "CHECK";
-        icon = I.CHECK;
-      } else if (view.statusClass === "is-action" || view.statusClass === "is-failed" || view.statusClass === "is-warning") {
-        iconKey = "WARN";
-        icon = I.WARN;
-      } else if (t.status === "queue") {
-        iconKey = "CLOCK";
-        icon = I.CLOCK;
-      } else if (t.type === "VIDEO") {
-        iconKey = "PLAY";
-        icon = I.PLAY;
-      } else if (t.type === "GAME") {
-        iconKey = "GAME";
-        icon = I.GAME;
-      } else if (t.type === "STREAM") {
-        iconKey = "STREAM";
-        icon = I.STREAM;
-      } else if (t.type === "ACTIVITY") {
-        iconKey = "ACTIVITY";
-        icon = I.ACTIVITY;
+    render() {
+      const body = document.getElementById("zentyr-body");
+      if (!body) return;
+      if (!this.tasks.size) {
+        body.innerHTML = '<div class="zentyr-empty">Looking for available quests.</div>';
+        return;
       }
 
-      const nextClass = `zentyr-card ${view.statusClass}${t._removing ? " s-rm" : ""}`;
-      if (card.className !== nextClass) card.className = nextClass;
+      let cardsHtml = "";
+      const sorted = [...this.tasks.entries()].sort((a, b) => {
+        const order = (t) => 
+          ["claimed", "claimed_no_code"].includes(t.status) ? 4 
+          : t.status === "done" ? 3 
+          : t.status === "warn" || t.status === "claim_failed" ? 2 
+          : t.status === "queue" ? 1 : 0;
+        return order(a[1]) - order(b[1]);
+      });
 
-      const iconEl = card.querySelector(".zentyr-card-icon");
-      if (iconEl && iconEl.dataset.iconKey !== iconKey) {
-        iconEl.dataset.iconKey = iconKey;
-        iconEl.innerHTML = icon;
-      }
+      for (const [id, t] of sorted) {
+        const view = getTaskView(t);
+        let icon = I.BOLT;
 
-      const displayName = String(t.name || id);
-      const nameEl = card.querySelector(".zentyr-card-name");
-      if (nameEl) {
-        if (nameEl.textContent !== displayName) nameEl.textContent = displayName;
-        if (nameEl.title !== displayName) nameEl.title = displayName;
-      }
+        if (view.statusClass === "is-completed") icon = I.CHECK;
+        else if (view.statusClass === "is-action" || view.statusClass === "is-failed" || view.statusClass === "is-warning") icon = I.WARN;
+        else if (t.status === "queue") icon = I.CLOCK;
+        else {
+          if (t.type === "VIDEO") icon = I.PLAY;
+          else if (t.type === "GAME") icon = I.GAME;
+          else if (t.type === "STREAM") icon = I.STREAM;
+          else if (t.type === "ACTIVITY") icon = I.ACTIVITY;
+        }
 
-      const badgeEl = card.querySelector(".zentyr-card-badge");
-      if (badgeEl) {
-        const badgeClass = `zentyr-card-badge ${view.statusClass}`;
-        if (badgeEl.className !== badgeClass) badgeEl.className = badgeClass;
-        if (badgeEl.textContent !== view.statusLabel) badgeEl.textContent = view.statusLabel;
-      }
-
-      const typeEl = card.querySelector(".zentyr-card-type");
-      const typeLabel = String(t.type || "TASK");
-      if (typeEl && typeEl.textContent !== typeLabel) typeEl.textContent = typeLabel;
-
-      const pctEl = card.querySelector(".zentyr-card-pct");
-      const pctText = `${view.percent}%${view.eta ? ` · ${view.eta}` : ""}`;
-      if (pctEl && pctEl.textContent !== pctText) pctEl.textContent = pctText;
-
-      const trackEl = card.querySelector(".zentyr-progress-track");
-      if (trackEl) {
-        const ariaVal = String(view.percent);
-        if (trackEl.getAttribute("aria-valuenow") !== ariaVal) trackEl.setAttribute("aria-valuenow", ariaVal);
-        const ariaLbl = `${displayName} progress`;
-        if (trackEl.getAttribute("aria-label") !== ariaLbl) trackEl.setAttribute("aria-label", ariaLbl);
-      }
-
-      const fillEl = card.querySelector(".zentyr-progress-fill");
-      if (fillEl) {
-        const widthVal = `${view.percent}%`;
-        if (fillEl.style.width !== widthVal) fillEl.style.width = widthVal;
-      }
-
-      const extraEl = card.querySelector(".zentyr-card-extra");
-      if (extraEl) {
+        const safeName = escapeHtml(t.name || id);
+        const safeType = escapeHtml(t.type || "TASK");
         const safeId = String(id).replace(/[^a-zA-Z0-9_-]/g, "");
-        let extraKey = "";
-        let extraHtml = "";
 
+        let extraHtml = "";
         if (t.status === "claimed" && t.code) {
-          extraKey = `claimed:${t.code}`;
           const safeCode = escapeHtml(t.code);
           extraHtml = `
             <div class="zentyr-reward-row">
@@ -1572,86 +1354,58 @@
               <button class="zentyr-copy-btn" data-zentyr-copy aria-live="polite">COPY</button>
             </div>`;
         } else if (t.status === "claimed_no_code") {
-          extraKey = "claimed_no_code";
           extraHtml = '<div class="zentyr-claimed-note">Reward saved to Discord Gift Inventory.</div>';
         } else if (t.status === "captcha") {
-          extraKey = `captcha:${safeId}`;
           extraHtml = `
             <div class="zentyr-captcha-box">
               <span class="zentyr-captcha-label">Verification required. Please solve the CAPTCHA to continue:</span>
               <div id="zentyr-captcha-${safeId}" class="zentyr-captcha-slot"></div>
             </div>`;
         } else if (t.status === "claim_failed") {
-          const errText = t.errMsg || "Unknown error";
-          extraKey = `claim_failed:${errText}`;
           extraHtml = `
             <div class="zentyr-failed-box">
-              <span class="zentyr-failed-text">Unable to claim reward: ${escapeHtml(errText)}</span>
+              <span class="zentyr-failed-text">Unable to claim reward: ${escapeHtml(t.errMsg || "Unknown error")}</span>
               <button class="zentyr-open-claim-btn" data-zentyr-open-claim>Open Quests</button>
             </div>`;
         }
 
-        if (extraEl.dataset.extraKey !== extraKey) {
-          extraEl.dataset.extraKey = extraKey;
-          extraEl.innerHTML = extraHtml;
-          extraEl.querySelectorAll(".zentyr-code-input").forEach((inp) => {
-            inp.addEventListener("click", () => inp.select());
-          });
-          extraEl.querySelectorAll("[data-zentyr-copy]").forEach((button) => {
-            button.addEventListener("click", () => this.copyText(button));
-          });
-          extraEl.querySelectorAll("[data-zentyr-open-claim]").forEach((button) => {
-            button.addEventListener("click", () => {
-              window.open("https://discord.com/quest-home", "_blank", "noopener,noreferrer");
-            });
-          });
-        }
+        cardsHtml += `
+          <div class="zentyr-card ${view.statusClass} ${t._removing ? 's-rm' : ''}">
+            <div class="zentyr-card-head">
+              <div class="zentyr-card-icon">${icon}</div>
+              <div class="zentyr-card-info">
+                <div class="zentyr-card-title-row">
+                  <div class="zentyr-card-name" title="${safeName}">${safeName}</div>
+                  <span class="zentyr-card-badge ${view.statusClass}">${view.statusLabel}</span>
+                </div>
+                <div class="zentyr-card-sub-row">
+                  <span class="zentyr-card-type">${safeType}</span>
+                  <span class="zentyr-card-pct">${view.percent}%${view.eta ? ` · ${view.eta}` : ''}</span>
+                </div>
+                <div class="zentyr-progress-track" role="progressbar" aria-valuenow="${view.percent}" aria-valuemin="0" aria-valuemax="100" aria-label="${safeName} progress">
+                  <div class="zentyr-progress-fill" data-percent="${view.percent}"></div>
+                </div>
+              </div>
+            </div>
+            ${extraHtml}
+          </div>`;
       }
-    },
+      body.innerHTML = cardsHtml;
 
-    render() {
-      const body = document.getElementById("zentyr-body");
-      if (!body) return;
-      if (!this.tasks.size) {
-        if (!body.querySelector(".zentyr-empty")) {
-          body.innerHTML = '<div class="zentyr-empty">Looking for available quests.</div>';
-        }
-        return;
-      }
-
-      body.querySelector(".zentyr-empty")?.remove();
-
-      const sorted = [...this.tasks.entries()].sort((a, b) => {
-        const order = (t) =>
-          ["claimed", "claimed_no_code"].includes(t.status) ? 4
-          : t.status === "done" ? 3
-          : t.status === "warn" || t.status === "claim_failed" ? 2
-          : t.status === "queue" ? 1
-          : t.status === "captcha" ? -1 : 0;
-        return order(a[1]) - order(b[1]);
+      body.querySelectorAll(".zentyr-progress-fill").forEach((el) => {
+        const pct = el.getAttribute("data-percent") || "0";
+        el.style.setProperty("width", `${pct}%`);
       });
-
-      const existingById = new Map();
-      for (const child of [...body.children]) {
-        const cid = child.getAttribute("data-task-id");
-        if (!cid || !this.tasks.has(cid)) {
-          child.remove();
-        } else {
-          existingById.set(cid, child);
-        }
-      }
-
-      sorted.forEach(([id, t], index) => {
-        const key = String(id);
-        let card = existingById.get(key);
-        if (!card) {
-          card = this._createCard(key);
-        }
-        this._updateCard(card, id, t);
-        const currentAtIdx = body.children[index];
-        if (currentAtIdx !== card) {
-          body.insertBefore(card, currentAtIdx || null);
-        }
+      body.querySelectorAll(".zentyr-code-input").forEach((inp) => {
+        inp.addEventListener("click", () => inp.select());
+      });
+      body.querySelectorAll("[data-zentyr-copy]").forEach((button) => {
+        button.addEventListener("click", () => this.copyText(button));
+      });
+      body.querySelectorAll("[data-zentyr-open-claim]").forEach((button) => {
+        button.addEventListener("click", () => {
+          window.open("https://discord.com/blog/discord-quests-guide", "_blank", "noopener,noreferrer");
+        });
       });
     },
 
@@ -1682,7 +1436,7 @@
 
     // ─── 6. INTERACTIVE TRAFFIC QUEUE (ANTI-RATE LIMIT) ───
   const Traffic = {
-    q: [], busy: false, stopped: false, nextAllowedAt: 0,
+    q: [], busy: false, stopped: false,
     async send(url, body, retries = 0) {
       if (!CONFIG.RUNNING || this.stopped) throw new Error("Engine stopped");
       return new Promise((ok, fail) => { this.q.push({ url, body, ok, fail, retries, rateLimitRetries: 0 }); this.run(); });
@@ -1696,8 +1450,6 @@
       if (this.busy || !this.q.length) return;
       this.busy = true;
       while (this.q.length) {
-        const waitBeforeSend = Math.max(0, this.nextAllowedAt - Date.now());
-        if (waitBeforeSend > 0) await sleep(waitBeforeSend);
         if (!CONFIG.RUNNING || this.stopped) {
           this.stop(new Error("Engine stopped before queued request completed"));
           this.busy = false;
@@ -1706,36 +1458,28 @@
         const r = this.q.shift();
         try {
           r.ok(await Mods.API.post({ url: r.url, body: r.body }));
-          this.nextAllowedAt = Date.now() + Math.max(400, CONFIG.REQUEST_DELAY + rnd(-600, 1000));
         } catch (e) {
           const status = httpStatus(e);
           if (isRejectedStatus(status)) {
             UI.log(`API rejected request (${status}) — not retrying`, "err");
             r.fail(e);
-            this.nextAllowedAt = Date.now() + Math.max(400, CONFIG.REQUEST_DELAY + rnd(-600, 1000));
-          } else if (status === 429) {
-            if (r.rateLimitRetries < CONFIG.MAX_RATE_LIMIT_RETRIES) {
-              r.rateLimitRetries++;
-              const retryAfter = Number(e?.body?.retry_after);
-              const wait = Math.min(60000, Math.max(1000, (Number.isFinite(retryAfter) ? retryAfter : 6) * 1000));
-              UI.log(`[RATE-LIMIT] Cooldown active — Waiting ${(wait / 1000).toFixed(1)}s`, "warn");
-              this.q.unshift(r);
-              this.nextAllowedAt = Date.now() + wait + 1000;
-            } else {
-              UI.log(`[RATE-LIMIT] Max rate-limit retries reached`, "err");
-              r.fail(e);
-              this.nextAllowedAt = Date.now() + Math.max(400, CONFIG.REQUEST_DELAY);
-            }
+          } else if (status === 429 && r.rateLimitRetries < CONFIG.MAX_RATE_LIMIT_RETRIES) {
+            r.rateLimitRetries++;
+            const retryAfter = Number(e.body?.retry_after);
+            const wait = Math.min(60000, Math.max(1000, (Number.isFinite(retryAfter) ? retryAfter : 6) * 1000));
+            UI.log(`[RATE-LIMIT] Cooldown active — Waiting ${(wait/1000).toFixed(1)}s`, "warn");
+            this.q.unshift(r);
+            await sleep(wait + 1000);
           } else if (r.retries < CONFIG.MAX_RETRIES) {
             UI.log(`[RETRY] API call failed, retrying ${r.retries + 1}/${CONFIG.MAX_RETRIES}`, "dim");
             r.retries++;
             this.q.unshift(r);
-            this.nextAllowedAt = Date.now() + 2200;
+            await sleep(2200);
           } else {
             r.fail(e);
-            this.nextAllowedAt = Date.now() + Math.max(400, CONFIG.REQUEST_DELAY + rnd(-600, 1000));
           }
         }
+        await sleep(CONFIG.REQUEST_DELAY + rnd(-600, 1000));
       }
       this.busy = false;
     },
@@ -1747,51 +1491,67 @@
 
   function loadModules() {
     try {
-      if (typeof webpackChunkdiscord_app === "undefined" || !Array.isArray(webpackChunkdiscord_app)) {
-        throw new Error("Discord Webpack chunk array not found");
-      }
       const wp = webpackChunkdiscord_app.push([[Symbol()], {}, (r) => r]);
       webpackChunkdiscord_app.pop();
 
-      // Collect candidate export objects once using behavioral checks instead of minified property names.
-      const candidates = [];
-      for (const mod of Object.values(wp.c || {})) {
-        const exp = mod?.exports;
-        if (!exp || (typeof exp !== "object" && typeof exp !== "function")) continue;
-        candidates.push(exp);
-        try {
-          for (const key of Object.keys(exp)) {
-            const val = exp[key];
-            if (val && (typeof val === "object" || typeof val === "function")) {
-              candidates.push(val);
-            }
-          }
-        } catch {}
-      }
-
-      const findExport = (predicate) => {
-        for (const candidate of candidates) {
-          try {
-            if (predicate(candidate)) return candidate;
-          } catch {}
-        }
-        return null;
-      };
+      // Collect module exports once; every lookup below scans this array instead of wp.c.
+      const allExports = Object.values(wp.c).map((m) => m?.exports).filter(Boolean);
+      const find = (fn) => allExports.find((e) => { try { return fn(e); } catch { return false; } });
+      const pick = (fns) => { for (const f of fns) { try { const r = f(); if (r) return r; } catch {} } return null; };
 
       Mods = {
-        StreamStore: findExport((v) => typeof v?.getStreamerActiveStreamMetadata === "function"),
-        RunStore: findExport((v) => typeof v?.getRunningGames === "function" && typeof v?.getGameForPID === "function"),
-        QuestStore:
-          findExport((v) => typeof v?.getQuest === "function" && "quests" in v) ||
-          findExport((v) => typeof v?.getQuest === "function"),
-        VoiceStateStore: findExport((v) => typeof v?.getVoiceStateForUser === "function" || typeof v?.getVoiceStatesForUser === "function"),
-        UserStore: findExport((v) => typeof v?.getCurrentUser === "function"),
-        Dispatcher:
-          findExport((v) => typeof v?.dispatch === "function" && typeof v?.subscribe === "function" && typeof v?.unsubscribe === "function" && typeof v?.flushWaitQueue === "function") ||
-          findExport((v) => typeof v?.dispatch === "function" && typeof v?.subscribe === "function" && typeof v?.unsubscribe === "function"),
-        API:
-          findExport((v) => typeof v?.get === "function" && typeof v?.post === "function" && typeof v?.patch === "function" && (typeof v?.del === "function" || typeof v?.put === "function")) ||
-          findExport((v) => typeof v?.get === "function" && typeof v?.post === "function" && typeof v?.patch === "function"),
+        StreamStore: pick([
+          () => find(e => e?.A?.__proto__?.getStreamerActiveStreamMetadata)?.A,
+          () => find(e => e?.Z?.__proto__?.getStreamerActiveStreamMetadata)?.Z,
+          () => find(e => e?.default?.__proto__?.getStreamerActiveStreamMetadata)?.default,
+        ]),
+        RunStore: pick([
+          () => find(e => e?.Ay?.getRunningGames)?.Ay,
+          () => find(e => e?.ZP?.getRunningGames)?.ZP,
+          () => find(e => e?.default?.getRunningGames)?.default,
+        ]),
+        QuestStore: pick([
+          () => find(e => e?.A?.__proto__?.getQuest)?.A,
+          () => find(e => e?.Z?.__proto__?.getQuest)?.Z,
+          () => find(e => e?.default?.__proto__?.getQuest)?.default,
+        ]),
+        ChanStore: pick([
+          () => find(e => e?.A?.__proto__?.getAllThreadsForParent)?.A,
+          () => find(e => e?.Z?.__proto__?.getAllThreadsForParent)?.Z,
+          () => find(e => e?.default?.__proto__?.getAllThreadsForParent)?.default,
+        ]),
+        GuildChanStore: pick([
+          () => find(e => e?.Ay?.getSFWDefaultChannel)?.Ay,
+          () => find(e => e?.ZP?.getSFWDefaultChannel)?.ZP,
+          () => find(e => e?.default?.getSFWDefaultChannel)?.default,
+        ]),
+        VoiceStateStore: pick([
+          () => find(e => e?.A?.getVoiceStateForUser || e?.A?.getVoiceStatesForUser)?.A,
+          () => find(e => e?.Z?.getVoiceStateForUser || e?.Z?.getVoiceStatesForUser)?.Z,
+          () => find(e => e?.default?.getVoiceStateForUser || e?.default?.getVoiceStatesForUser)?.default,
+        ]),
+        UserStore: pick([
+          () => find(e => e?.A?.getCurrentUser)?.A,
+          () => find(e => e?.Z?.getCurrentUser)?.Z,
+          () => find(e => e?.default?.getCurrentUser)?.default,
+          () => find(e => e?.A?.__proto__?.getCurrentUser)?.A,
+          () => find(e => e?.Z?.__proto__?.getCurrentUser)?.Z,
+          () => find(e => e?.default?.__proto__?.getCurrentUser)?.default,
+        ]),
+        Dispatcher: pick([
+          () => find(e => e?.h?.__proto__?.flushWaitQueue)?.h,
+          () => find(e => e?.Z?.__proto__?.flushWaitQueue)?.Z,
+          () => find(e => e?.default?.__proto__?.flushWaitQueue)?.default,
+        ]),
+        API: pick([
+          () => find(e => e?.Bo?.get)?.Bo,
+          () => find(e => e?.tn?.get)?.tn,
+          () => find(e => e?.default?.get && e?.default?.post)?.default,
+          () => {
+            const mod = find(e => Object.keys(e || {}).some(k => e[k]?.get && e[k]?.post && e[k]?.patch));
+            if (mod) { const k = Object.keys(mod).find(k => mod[k]?.get && mod[k]?.post); return mod[k]; }
+          },
+        ]),
       };
 
       const status = Object.entries(Mods).map(([k, v]) => `${k}:${v ? "OK" : "NO"}`).join(" ");
@@ -1839,34 +1599,8 @@
       Mods.Dispatcher.dispatch({ type: EVT.GAME, added: [], removed: [g], games: Mods.RunStore.getRunningGames() });
       if (!this.games.length) this.unpatch();
     },
-    clean() {
-      if (this.games.length && Mods.Dispatcher && Mods.RunStore) {
-        const removed = [...this.games];
-        this.games = [];
-        try {
-          Mods.Dispatcher.dispatch({
-            type: EVT.GAME,
-            added: [],
-            removed,
-            games: this.origGet ? this.origGet.call(Mods.RunStore) : [],
-          });
-        } catch {}
-      } else {
-        this.games = [];
-      }
-      this.unpatch();
-    },
+    clean() { this.games = []; this.unpatch(); },
   };
-
-  function uniquePid() {
-    const used = new Set([
-      ...Patcher.games.map((g) => g.pid),
-      ...StreamPatcher.streams.map((s) => s.pid),
-    ]);
-    let pid = rnd(12000, 52000);
-    while (used.has(pid)) pid = rnd(12000, 52000);
-    return pid;
-  }
 
   // Stream tasks share one patch of StreamStore; the original is saved once and restored when the last stream ends.
   const StreamPatcher = {
@@ -1911,9 +1645,8 @@
 
     // ── VIDEO SPOOFING ──
     async doVideo(quest, task, userStatus) {
-      let cur = userStatus?.progress?.[task.taskKey]?.value ?? 0;
-      const parsedT0 = new Date(userStatus?.enrolledAt).getTime();
-      const t0 = Number.isFinite(parsedT0) ? parsedT0 : Date.now();
+      let cur = userStatus.progress?.[task.taskKey]?.value ?? 0;
+      const t0 = new Date(userStatus.enrolledAt).getTime();
       UI.setTask(quest.id, { name: task.name, type: "VIDEO", cur, max: task.target, status: "run" });
 
       const started = Date.now();
@@ -1922,17 +1655,16 @@
 
       while (cur < task.target && CONFIG.RUNNING) {
         const maxOk = Math.floor((Date.now() - t0) / 1000) + CONFIG.VIDEO_MAX_FUTURE;
-        const speed = Math.max(1, CONFIG.VIDEO_SPEED + rnd(-1, 2));
-        const stepTarget = Math.min(task.target, cur + speed);
+        const speed = CONFIG.VIDEO_SPEED + rnd(-1, 2);
+        const next = cur + speed;
 
-        if (maxOk >= stepTarget) {
-          const ts = stepTarget >= task.target
-            ? task.target
-            : Math.min(task.target, maxOk, Math.max(cur, stepTarget + (Math.random() * 2 - 1)));
+        if (maxOk - cur >= speed) {
           try {
-            const r = await Traffic.send(`/quests/${quest.id}/video-progress`, { timestamp: ts });
-            done = r?.body?.completed_at != null || r?.body?.completedAt != null;
-            cur = stepTarget;
+            const r = await Traffic.send(`/quests/${quest.id}/video-progress`, {
+              timestamp: Math.min(task.target, next + (Math.random() * 3 - 1.5)),
+            });
+            done = r?.body?.completed_at != null;
+            cur = Math.min(task.target, next);
             failures = 0;
             if (done) break;
           } catch (error) {
@@ -1947,8 +1679,8 @@
           }
         }
 
+        if (next >= task.target) break;
         UI.setTask(quest.id, { name: task.name, type: "VIDEO", cur, max: task.target, status: "run" });
-        if (cur >= task.target) break;
         if (Date.now() - started > CONFIG.MAX_TASK_TIME) { UI.log(`[TIMEOUT] Video limit exceeded: ${task.name}`, "err"); break; }
         await sleep(1000 + rnd(200, 800));
       }
@@ -2000,7 +1732,7 @@
         return;
       }
       const app = await this.getAppInfo(task.appId, task.name);
-      const pid = uniquePid();
+      const pid = rnd(12000, 52000);
 
       const game = {
         id: app.id, name: app.name, icon: app.icon,
@@ -2074,7 +1806,7 @@
           }
 
           UI.setTask(quest.id, { name: task.name, type, cur: prog, max: task.target, status: "run" });
-          if (prog >= task.target || d?.userStatus?.completedAt != null) finish("done");
+          if (prog >= task.target) finish("done");
         };
 
         _activeCleanups.add(stop);
@@ -2083,7 +1815,7 @@
     },
 
     // ── DISCORD ACTIVITY SPOOFING ──
-    async doActivity(quest, task, userStatus) {
+    async doActivity(quest, task) {
       const currentUserId = Mods.UserStore?.getCurrentUser?.()?.id;
       const directVoiceState = currentUserId ? Mods.VoiceStateStore?.getVoiceStateForUser?.(currentUserId) : null;
       const voiceStates = currentUserId ? Mods.VoiceStateStore?.getVoiceStatesForUser?.(currentUserId) : null;
@@ -2097,9 +1829,7 @@
       }
 
       const sKey = `call:${chan}:${rnd(1000, 9999)}`;
-      let cur = userStatus?.progress?.[task.taskKey]?.value ?? 0;
-      let done = false;
-      let failures = 0;
+      let cur = 0;
       UI.setTask(quest.id, { name: task.name, type: "ACTIVITY", cur, max: task.target, status: "run" });
 
       const t0 = Date.now();
@@ -2107,27 +1837,17 @@
         try {
           const r = await Traffic.send(`/quests/${quest.id}/heartbeat`, { stream_key: sKey, terminal: false });
           cur = r?.body?.progress?.[task.taskKey]?.value ?? cur + 20;
-          done = r?.body?.completed_at != null || r?.body?.completedAt != null;
-          failures = 0;
           UI.setTask(quest.id, { name: task.name, type: "ACTIVITY", cur, max: task.target, status: "run" });
-          if (cur >= task.target || done) {
-            try {
-              await Traffic.send(`/quests/${quest.id}/heartbeat`, { stream_key: sKey, terminal: true });
-            } catch (termErr) {
-              UI.log(`Activity terminal heartbeat note: ${termErr?.message || termErr}`, "dim");
-            }
+          if (cur >= task.target) {
+            await Traffic.send(`/quests/${quest.id}/heartbeat`, { stream_key: sKey, terminal: true });
             break;
           }
         } catch (error) {
-          if (!CONFIG.RUNNING) return;
-          const status = httpStatus(error);
-          if (isRejectedStatus(status) || ++failures >= CONFIG.MAX_TASK_FAILURES) {
-            const hint = status === 403 ? "Join a voice channel and confirm this quest is eligible for your account." : "Check the Discord quest status and try again.";
-            UI.setTask(quest.id, { name: task.name, type: "ACTIVITY", cur, max: task.target, status: "warn" });
-            UI.log(`Activity heartbeat rejected (${status || "unknown"}): ${hint}`, "err");
-            return;
-          }
-          UI.log(`Activity heartbeat transient error (${status || error?.message || "error"}), retrying...`, "dim");
+          const status = Number(error?.status) || "unknown";
+          const hint = status === 403 ? "Join a voice channel and confirm this quest is eligible for your account." : "Check the Discord quest status and try again.";
+          UI.setTask(quest.id, { name: task.name, type: "ACTIVITY", cur, max: task.target, status: "warn" });
+          UI.log(`Activity heartbeat rejected (${status}): ${hint}`, "err");
+          return;
         }
         if (Date.now() - t0 > CONFIG.MAX_TASK_TIME) {
           UI.setTask(quest.id, { name: task.name, type: "ACTIVITY", cur, max: task.target, status: "warn" });
@@ -2136,7 +1856,7 @@
         }
         await sleep(20000 + rnd(-2000, 4000));
       }
-      if (CONFIG.RUNNING && (cur >= task.target || done)) this.complete(quest, task);
+      if (CONFIG.RUNNING && cur >= task.target) this.complete(quest, task);
     },
 
     complete(quest, task) {
@@ -2158,14 +1878,6 @@
       if (index >= 0) running.splice(index, 1);
     };
     for (const [index, fn] of tasks.entries()) {
-      while (CONFIG.RUNNING && running.length >= getLimit()) {
-        const modeWait = ModeEvents.waitCancellable();
-        try {
-          await Promise.race([...running, modeWait.promise]);
-        } finally {
-          modeWait.cancel();
-        }
-      }
       if (!CONFIG.RUNNING) break;
       let p;
       p = Promise.resolve()
@@ -2175,7 +1887,7 @@
       running.push(p);
       if (index === tasks.length - 1) break;
       await sleep(CONFIG.HEARTBEAT_STAGGER + rnd(-1000, 1500));
-      if (!CONFIG.RUNNING) break;
+      while (CONFIG.RUNNING && running.length >= getLimit()) await Promise.race([...running, ModeEvents.wait()]);
     }
     await Promise.all(running);
   }
@@ -2307,18 +2019,6 @@
 
       const now = Date.now();
 
-      // ── Sync Claimed or Expired Quests in UI ──
-      const questMap = new Map(quests.map((q) => [q.id, q]));
-      for (const [id, task] of [...UI.tasks.entries()]) {
-        const q = questMap.get(id);
-        if (!q) continue;
-        if (q.userStatus?.claimedAt && !["claimed", "claimed_no_code"].includes(task.status)) {
-          UI.setTask(id, { ...task, cur: task.max, status: "claimed_no_code" });
-        } else if (!isQuestLive(q, now) && !["claimed", "claimed_no_code"].includes(task.status)) {
-          UI.removeTask(id);
-        }
-      }
-
       // ── Show Completed but Unclaimed Quests in UI ──
       const completedUnclaimed = quests.filter(q =>
         q.userStatus?.completedAt &&
@@ -2343,17 +2043,18 @@
       );
 
       if (!active.length) {
-        const standbyMsg = completedUnclaimed.length > 0
-          ? `${completedUnclaimed.length} completed quest${completedUnclaimed.length === 1 ? "" : "s"} ready to claim · Checking again in 30s.`
-          : "Checking again in 30 seconds.";
-        UI.setPhase("standby", standbyMsg);
-        UI.log(`[STANDBY] ${standbyMsg}`, "dim");
-        await StandbyEvents.wait(30000);
+        if (completedUnclaimed.length > 0) {
+          await sleep(5000);
+        } else {
+          UI.setPhase('standby', 'Checking again in 30 seconds.');
+          UI.log("[STANDBY] All quests processed. Monitoring for updates in 30s...", "dim");
+          await sleep(30000);
+        }
         cycle++;
         continue;
       }
 
-      const videos = [], games = [], streams = [];
+      const videos = [], games = [];
 
       for (const q of active) {
         if (Backoff.blocked(q.id, now)) continue;
@@ -2388,13 +2089,10 @@
           Backoff.fail(q.id);
           continue;
         }
-        const type = getTaskType(taskKey);
         const prog = q.userStatus?.progress?.[taskKey]?.value ?? q.userStatus?.streamProgressSeconds ?? 0;
-        if (prog >= target && type !== "VIDEO") {
-          UI.setTask(q.id, { name, type, cur: target, max: target, status: "done" });
-          continue;
-        }
+        if (prog >= target) continue;
 
+        const type = getTaskType(taskKey);
         const appId = resolveApplicationId(q, cfg, taskKey);
         if (["GAME", "STREAM"].includes(type) && !appId) {
           console.warn("[ZENTYR][QUEST_SCHEMA] Missing application metadata", {
@@ -2404,7 +2102,7 @@
             task: cfg.tasks?.[taskKey],
             config: q.config,
           });
-          UI.log(`Missing applicationId: ${name} [${taskKey}] → expand [ZENTYR][QUEST_SCHEMA]`, "err");
+          UI.log(`Missing applicationId: ${name} [${taskKey}] ? expand [ZENTYR][QUEST_SCHEMA]`, "err");
           UI.setTask(q.id, { name, type, cur: prog, max: target, status: "warn" });
           Backoff.fail(q.id);
           continue;
@@ -2418,7 +2116,7 @@
             case "VIDEO": return Quester.doVideo(q, t, q.userStatus);
             case "GAME": return Quester.doGame(q, t, q.userStatus);
             case "STREAM": return Quester.doStream(q, t, q.userStatus);
-            case "ACTIVITY": return Quester.doActivity(q, t, q.userStatus);
+            case "ACTIVITY": return Quester.doActivity(q, t);
           }
         };
 
@@ -2441,18 +2139,15 @@
           }
         };
 
-        if (type === "VIDEO") videos.push(runner);
-        else if (type === "STREAM") streams.push(runner);
-        else games.push(runner);
+        (type === "VIDEO" ? videos : games).push(runner);
       }
 
-      if (videos.length + games.length + streams.length > 0) {
-        const activeCount = videos.length + games.length + streams.length;
+      if (videos.length + games.length > 0) {
+        const activeCount = videos.length + games.length;
         UI.setPhase('running', `${activeCount} quest${activeCount === 1 ? ' is' : 's are'} in progress.`);
-        UI.log(`[QUEUE] Mode: ${MODES[currentModeKey].label} · Dispatching ${videos.length} videos + ${games.length} games + ${streams.length} streams (Concurrency: G=${poolLimit("GAME", games.length)}, S=${streams.length ? 1 : 0}, V=${poolLimit("VIDEO", videos.length)})`, "info");
+        UI.log(`[QUEUE] Mode: ${MODES[currentModeKey].label} · Dispatching ${videos.length} videos + ${games.length} games (Concurrency: G=${poolLimit("GAME", games.length)}, V=${poolLimit("VIDEO", videos.length)})`, "info");
         await Promise.all([
           runPool(games, () => poolLimit("GAME", games.length)),
-          runPool(streams, () => 1),
           runPool(videos, () => poolLimit("VIDEO", videos.length)),
         ]);
         if (!CONFIG.RUNNING) break;
@@ -2462,7 +2157,7 @@
         // Everything left is waiting on a backoff window (or already running) — idle until the next retry.
         const wait = Math.max(5000, Math.min(30000, Backoff.nextRetryIn()));
         UI.setPhase('action', `Waiting on skipped quests · next retry in ${fmt(Math.round(wait / 1000))}.`);
-        await StandbyEvents.wait(wait);
+        await sleep(wait);
       }
       cycle++;
     }
@@ -2476,9 +2171,6 @@
       Backoff, StreamPatcher, selectTaskKey, getTaskType, resolveApplicationId,
       isQuestLive, questName, isRejectedStatus,
       runPool, applyMode, poolLimit,
-      Traffic, Quester, Patcher, ModeEvents, StandbyEvents, loadModules,
-      uniquePid, httpStatus, sleep, cancelSleeps,
-      setMods: (m) => { Mods = m; },
     };
     return;
   }
@@ -2489,3 +2181,4 @@
     UI.shutdown();
   });
 })();
+//# zentyr-signature=Qnw9yvLN82u8+q3r/3wyZUoBrf8CBPCm0a779TflVuxp5b5sgWgVSopcIH0rtaE5PScex94KYhzQzHFsVv3zuA/02wd2/YNP4dy7i2lRguwEKRdUogCopIOAtG0Fz79xGCUbrMaUVIUP6anqPoGNk3vSMq+dRoanbMCdSbSgKFzDPe8PyuE2aCKEVCW3ydbS/DAbLC7kru5DjqxwTJt//+ftg2D3naxkgDu418QHn1XEmNhhXaHpmNZbmGyYuwL1lneIbfdXbbIHPzV79HKFpmkKdzr8Uf0AgXYgz0H20dVxf9SBC15+aip2lmz0Hp43QJBZlSDBjwNIrSpIqsszPNpor+EFVoY6uwo0YpWJV3QZU4vIKhv1cpg4xHBp5l1oVgpd/r7EpNRLyYVsHW/ew4VHf1JBb7XWVxQNI1V2aHtcosmDqeabQUjyAusx9o0ndzsLrzgT+VeD8xiDeSC238rxpdixVI0RnVHasKbtXtQlxlAoM4LopNayw6CYGHHi
